@@ -1,0 +1,127 @@
+name: Update LLVM-MinGW
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llvm-mingw-update
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check upstream release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+      version: ${{ steps.update.outputs.version }}
+      sha256: ${{ steps.update.outputs.sha256 }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test updater
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Check latest release
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/update_formula.py
+
+  test:
+    name: Test on ${{ matrix.runner }}
+    needs: check
+    if: needs.check.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - macos-26
+          - macos-26-intel
+
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare candidate formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ needs.check.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.check.outputs.sha256 }}
+        run: python3 scripts/update_formula.py
+
+      - name: Create temporary Homebrew tap
+        run: |
+          brew tap-new --no-git ci/toolchains
+          tap_dir="$(brew --repo ci/toolchains)"
+          mkdir -p "$tap_dir/Formula"
+          cp Formula/llvm-mingw.rb "$tap_dir/Formula/"
+
+      - name: Install LLVM-MinGW
+        run: brew install ci/toolchains/llvm-mingw
+
+      - name: Check compiler versions
+        run: |
+          prefix="$(brew --prefix ci/toolchains/llvm-mingw)"
+          "$prefix/bin/i686-w64-mingw32-clang++" --version
+          "$prefix/bin/x86_64-w64-mingw32-clang++" --version
+
+      - name: Build and validate Windows DLLs
+        run: brew test ci/toolchains/llvm-mingw
+
+  publish:
+    name: Publish tested update
+    needs:
+      - check
+      - test
+
+    if: >-
+      needs.check.outputs.changed == 'true' &&
+      github.ref_name == github.event.repository.default_branch
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Recreate tested formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ needs.check.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.check.outputs.sha256 }}
+        run: python3 scripts/update_formula.py
+
+      - name: Commit and push update
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/llvm-mingw.rb
+          if git diff --cached --quiet; then
+            echo "Expected a formula change, but none was found" >&2
+            exit 1
+          fi
+          git commit -m "llvm-mingw: update to ${VERSION}"
+          git push origin "HEAD:refs/heads/${DEFAULT_BRANCH}"
