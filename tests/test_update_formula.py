@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from scripts.update_formula import FORMULA, parse_release, read_field, update_source
+from scripts.update_formula import FORMULA, parse_release, read_field, read_version, update_source
 
 
 def fixture(version="20261215", checksum=None):
@@ -29,9 +29,8 @@ class UpdaterTests(unittest.TestCase):
     source = (
         '  url "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/'
         'llvm-mingw-20261215-ucrt-macos-universal.tar.xz"\n'
-        '  version "20261215"\n'
         '  sha256 "b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c"\n'
-        '  keg_only "Preserve this line"\n'
+        '  depends_on :macos\n'
     )
 
     def test_current(self):
@@ -41,10 +40,10 @@ class UpdaterTests(unittest.TestCase):
         release = parse_release(fixture("20261227", "a" * 64))
         source, changed = update_source(self.source, release)
         self.assertTrue(changed)
-        self.assertEqual(read_field(source, "version"), release.version)
+        self.assertEqual(read_version(source), release.version)
         self.assertEqual(read_field(source, "sha256"), release.sha256)
         self.assertEqual(read_field(source, "url"), release.url)
-        self.assertIn('keg_only "Preserve this line"', source)
+        self.assertIn("  depends_on :macos\n", source)
 
     def test_downgrade(self):
         with self.assertRaisesRegex(ValueError, "downgrade"):
@@ -89,7 +88,7 @@ class UpdaterTests(unittest.TestCase):
 
     def test_formula_has_required_fields(self):
         text = FORMULA.read_text()
-        version = read_field(text, "version")
+        version = read_version(text)
         checksum = read_field(text, "sha256")
         release = parse_release(fixture(version, checksum))
         self.assertEqual(update_source(text, release), (text, False))

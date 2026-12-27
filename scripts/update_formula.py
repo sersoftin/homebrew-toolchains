@@ -84,9 +84,17 @@ def replace_field(source: str, key: str, value: str) -> str:
     return result
 
 
+def read_version(source: str) -> str:
+    """The release tag in the formula URL; Homebrew scans the version from it too."""
+    match = re.search(rf"/{REPOSITORY}/releases/download/([^/]+)/", read_field(source, "url"))
+    if not match:
+        raise ValueError("Invalid formula field: url")
+    validate_version(match[1])
+    return match[1]
+
+
 def update_source(source: str, release: Release) -> tuple[str, bool]:
-    current = read_field(source, "version")
-    validate_version(current)
+    current = read_version(source)
     if release.version < current:
         raise ValueError("Automatic downgrade refused")
     if release.version == current:
@@ -97,7 +105,6 @@ def update_source(source: str, release: Release) -> tuple[str, bool]:
         return source, False
 
     for key, value in (
-        ("version", release.version),
         ("url", release.url),
         ("sha256", release.sha256),
     ):
@@ -116,7 +123,7 @@ def main() -> None:
             raise ValueError("Upstream checksum changed during validation")
 
     source = FORMULA.read_text(encoding="utf-8")
-    current = read_field(source, "version")
+    current = read_version(source)
     updated, changed = update_source(source, release)
 
     if changed:

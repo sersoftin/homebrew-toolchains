@@ -15,15 +15,12 @@ Test Windows x86/x64 DLL compilation and inspect the PE headers and exports:
 
     brew test llvm-mingw
 
-The package is keg-only to avoid conflicts with native LLVM and Apple Clang.
-Use explicit target-prefixed executables. To expose the cross tools without
-shadowing native tools, append its bin directory after the native tool paths.
-On Apple Silicon with standard Homebrew installation, add to ~/.zshrc:
-
-    typeset -U path PATH
-    path+=("/opt/homebrew/opt/llvm-mingw/bin")
-
-Then restart the shell. The opt symlink is stable across upgrades.
+Only the target-prefixed tools, such as `i686-w64-mingw32-clang++` and
+`x86_64-w64-mingw32-ar`, are linked into Homebrew's bin, so no PATH setup is
+needed. The unprefixed clang, clangd, lldb and LLVM tools stay in
+`$(brew --prefix llvm-mingw)/libexec/bin`: they build for macOS without its
+SDK and would shadow Apple's. Conflicts with `mingw-w64`, which installs the
+same prefixed names for GCC.
 
 ## Automatic updates
 
